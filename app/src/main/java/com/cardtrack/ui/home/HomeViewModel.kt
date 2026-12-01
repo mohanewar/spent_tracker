@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -48,8 +49,9 @@ class HomeViewModel(private val repo: Repository) : ViewModel() {
         repo.transactionsBetween(recentFrom, Long.MAX_VALUE),
         repo.cards,
         repo.budgets,
-    ) { (f, ptx), rtx, cards, budgets ->
-        Insights.home(f, ptx, rtx, cards, budgets)
+        repo.settings.settings.map { it.includeNotCounted }.distinctUntilChanged(),
+    ) { (f, ptx), rtx, cards, budgets, includeNotCounted ->
+        Insights.home(f.copy(includeNotCounted = includeNotCounted), ptx, rtx, cards, budgets)
     }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
@@ -77,6 +79,11 @@ class HomeViewModel(private val repo: Repository) : ViewModel() {
     fun jumpToToday() = filter.update { it.copy(period = Period.of(it.period.type, LocalDate.now())) }
 
     fun setSource(cardId: Long?, method: PayMethod?) = filter.update { it.copy(cardId = cardId, method = method) }
+
+    /** "Show all spending" switch; saved, and Activity's totals follow it too. */
+    fun setIncludeNotCounted(on: Boolean) = viewModelScope.launch {
+        repo.settings.update { it.copy(includeNotCounted = on) }
+    }
 
     private var lastSeenDay = LocalDate.now()
 

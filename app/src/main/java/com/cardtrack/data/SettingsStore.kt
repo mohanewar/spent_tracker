@@ -32,6 +32,10 @@ data class AppSettings(
     val lastScanAt: Long? = null,
     /** Block screenshots and hide the app from the recent-apps preview. */
     val secureScreen: Boolean = true,
+    /** "Show all spending": totals include spends marked "Don't count" (card bill payments never). Limits don't. */
+    val includeNotCounted: Boolean = false,
+    /** When the last backup file was saved (epoch millis). */
+    val lastBackupAt: Long? = null,
 )
 
 class SettingsStore(private val context: Context) {
@@ -45,6 +49,8 @@ class SettingsStore(private val context: Context) {
     private val kAlertLevels = stringPreferencesKey("alert_levels")
     private val kLastScan = longPreferencesKey("last_scan_at")
     private val kSecureScreen = booleanPreferencesKey("secure_screen")
+    private val kIncludeNotCounted = booleanPreferencesKey("include_not_counted")
+    private val kLastBackup = longPreferencesKey("last_backup_at")
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { it.toSettings() }
 
@@ -63,6 +69,8 @@ class SettingsStore(private val context: Context) {
             prefs[kAlertLevels] = n.alertLevels.joinToString(",")
             if (n.lastScanAt != null) prefs[kLastScan] = n.lastScanAt else prefs.remove(kLastScan)
             prefs[kSecureScreen] = n.secureScreen
+            prefs[kIncludeNotCounted] = n.includeNotCounted
+            if (n.lastBackupAt != null) prefs[kLastBackup] = n.lastBackupAt else prefs.remove(kLastBackup)
         }
     }
 
@@ -77,5 +85,7 @@ class SettingsStore(private val context: Context) {
         alertLevels = this[kAlertLevels].orEmpty().split(',').mapNotNull { it.trim().toLongOrNull() },
         lastScanAt = this[kLastScan],
         secureScreen = this[kSecureScreen] ?: true,
+        includeNotCounted = this[kIncludeNotCounted] ?: false,
+        lastBackupAt = this[kLastBackup],
     )
 }

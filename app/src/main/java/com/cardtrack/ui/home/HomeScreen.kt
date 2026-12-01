@@ -46,6 +46,8 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -218,6 +220,7 @@ fun HomeScreen(
                 onOpenLimits,
                 onPrevious = vm::previousPeriod,
                 onOpen = { openActivity(null) },
+                onShowAll = vm::setIncludeNotCounted,
             )
         }
         if (!state.periodEmpty) item { StatsRow(state, onOpen = { editing = it }) }
@@ -318,6 +321,91 @@ private fun Header(unread: Int, onOpenInbox: () -> Unit, onOpenSettings: () -> U
     }
 }
 
+/** At most this many lines; the rest are summed into one "N more" line. */
+private const val NOT_COUNTED_LINES = 4
+
+/**
+ * Money left out of the Spent total, in red: card bill payments, then each "Don't count" spend by the note the
+ * user gave it (e.g. "Rent  −₹14,500"), and the sum of them all.
+ */
+@Composable
+private fun NotCountedLines(state: HomeState) {
+    val lines = buildList {
+        if (state.billPayments > 0) add("Card bill payments" to state.billPayments)
+        state.notCounted.forEach { add((if (it.count > 1) "${it.label} ×${it.count}" else it.label) to it.amount) }
+    }
+    val shown = if (lines.size > NOT_COUNTED_LINES) lines.take(NOT_COUNTED_LINES - 1) else lines
+    val rest = lines.drop(shown.size)
+    Column(Modifier.fillMaxWidth()) {
+        Text(
+            "Not counted in spending",
+            style = MaterialTheme.typography.labelSmall,
+            color = AppColors.OnHeroBill.copy(alpha = 0.8f),
+        )
+        Spacer(Modifier.height(4.dp))
+        shown.forEach { (label, amount) -> NotCountedRow(label, amount) }
+        if (rest.isNotEmpty()) NotCountedRow("${rest.size} more", rest.sumOf { it.second })
+        if (lines.size > 1) {
+            Spacer(Modifier.height(4.dp))
+            Box(Modifier.fillMaxWidth().height(1.dp).background(AppColors.OnHeroBill.copy(alpha = 0.3f)))
+            Spacer(Modifier.height(4.dp))
+            NotCountedRow("Total not counted", state.notCountedTotal, bold = true)
+        }
+    }
+}
+
+/** "Show all spending": on, the total includes "Don't count" spends; off, they're listed in red instead. */
+@Composable
+private fun ShowAllSwitch(on: Boolean, amount: Long, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .clickable { onChange(!on) }
+            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Show all spending", style = MaterialTheme.typography.labelLarge, color = Color.White)
+            Text(
+                (if (on) "Includes " else "Adds ") + "${Money.format(amount)} marked Don't count",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.7f),
+            )
+        }
+        Switch(
+            checked = on,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF312E81),
+                checkedTrackColor = Color.White,
+                checkedBorderColor = Color.Transparent,
+                uncheckedThumbColor = Color.White.copy(alpha = 0.75f),
+                uncheckedTrackColor = Color.White.copy(alpha = 0.12f),
+                uncheckedBorderColor = Color.White.copy(alpha = 0.4f),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun NotCountedRow(label: String, amount: Long, bold: Boolean = false) {
+    val style = MaterialTheme.typography.labelMedium.let { if (bold) it.copy(fontWeight = FontWeight.SemiBold) else it }
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            style = style,
+            color = AppColors.OnHeroBill,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text("−" + Money.format(amount), style = style, color = AppColors.OnHeroBill)
+    }
+}
+
 @Composable
 private fun HeroCard(
     state: HomeState,
@@ -325,6 +413,7 @@ private fun HeroCard(
     onOpenLimits: () -> Unit,
     onPrevious: () -> Unit,
     onOpen: () -> Unit,
+    onShowAll: (Boolean) -> Unit,
 ) {
     val period = state.filter.period
     val rupees by animateIntAsState((state.total / 100).toInt(), label = "total")
@@ -377,14 +466,15 @@ private fun HeroCard(
                 ChangePill(state.total, state.previousTotal, period.comparisonLabel())
             }
 
-            // Card bill payments are never counted; shown so the total isn't a mystery.
-            if (state.billPayments > 0) {
+            // Card bill payments and "Don't count" spends are left out; listed so the total isn't a mystery.
+            if (state.notCountedTotal > 0) {
                 Spacer(Modifier.height(12.dp))
-                Text(
-                    "Card bill payments ${Money.format(state.billPayments)} · not counted",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = AppColors.OnHeroBill,
-                )
+                NotCountedLines(state)
+            }
+            // Only offered when there's something to add.
+            if (state.notCountedSpends > 0) {
+                Spacer(Modifier.height(10.dp))
+                ShowAllSwitch(state.filter.includeNotCounted, state.notCountedSpends, onShowAll)
             }
 
             Spacer(Modifier.height(18.dp))

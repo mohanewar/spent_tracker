@@ -137,9 +137,13 @@ class Converters {
 
 // ---- Helpers ----
 
-/** Effect on spending: spends add, refunds subtract, bill payments don't count. */
-fun TransactionEntity.net(): Long = when {
-    excluded -> 0L
+/**
+ * Effect on spending: spends add, refunds subtract, bill payments don't count.
+ * "Don't count" ones count only with [includeNotCounted] (the "Show all spending" switch); bill payments never do,
+ * because the purchases they pay for are already counted.
+ */
+fun TransactionEntity.net(includeNotCounted: Boolean = false): Long = when {
+    excluded && !includeNotCounted -> 0L
     type == TxnType.SPEND -> amount
     type == TxnType.REFUND -> -amount
     else -> 0L

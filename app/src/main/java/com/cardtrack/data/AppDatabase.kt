@@ -40,6 +40,12 @@ interface CardDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(card: CardEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(cards: List<CardEntity>)
+
+    @Query("DELETE FROM cards")
+    suspend fun deleteAll()
+
     @Update
     suspend fun update(card: CardEntity)
 
@@ -84,6 +90,15 @@ interface TransactionDao {
     @Insert
     suspend fun insert(t: TransactionEntity): Long
 
+    @Query("SELECT * FROM transactions ORDER BY id ASC")
+    suspend fun getAll(): List<TransactionEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(list: List<TransactionEntity>)
+
+    @Query("DELETE FROM transactions")
+    suspend fun deleteAll()
+
     @Update
     suspend fun update(t: TransactionEntity)
 
@@ -108,6 +123,12 @@ interface BudgetDao {
     @Upsert
     suspend fun upsert(b: BudgetEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(list: List<BudgetEntity>)
+
+    @Query("DELETE FROM budgets")
+    suspend fun deleteAll()
+
     @Query("DELETE FROM budgets WHERE id = :id")
     suspend fun delete(id: String)
 }
@@ -119,6 +140,15 @@ interface MerchantRuleDao {
 
     @Upsert
     suspend fun upsert(rule: MerchantRuleEntity)
+
+    @Query("SELECT * FROM merchant_rules")
+    suspend fun getAll(): List<MerchantRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(list: List<MerchantRuleEntity>)
+
+    @Query("DELETE FROM merchant_rules")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -128,6 +158,15 @@ interface AlertLogDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entry: AlertLogEntity)
+
+    @Query("SELECT * FROM alert_log")
+    suspend fun getAll(): List<AlertLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(list: List<AlertLogEntity>)
+
+    @Query("DELETE FROM alert_log")
+    suspend fun deleteAll()
 
     @Query("DELETE FROM alert_log WHERE `key` LIKE :pattern")
     suspend fun deleteLike(pattern: String)
@@ -172,6 +211,15 @@ interface IgnoredSmsDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(entry: IgnoredSmsEntity)
+
+    @Query("SELECT * FROM ignored_sms")
+    suspend fun getAll(): List<IgnoredSmsEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(list: List<IgnoredSmsEntity>)
+
+    @Query("DELETE FROM ignored_sms")
+    suspend fun deleteAll()
 }
 
 @Database(

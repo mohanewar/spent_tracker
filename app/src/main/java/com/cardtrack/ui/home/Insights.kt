@@ -24,10 +24,19 @@ data class HomeFilter(
     val cardId: Long? = null,
     /** Only credit cards, or only UPI & bank (debit cards and accounts). Null = everything. */
     val method: PayMethod? = null,
+    /** "Show all spending": count "Don't count" spends too. Limits still use counted spending only. */
+    val includeNotCounted: Boolean = false,
 )
 
 data class CategorySlice(val category: Category, val amount: Long, val fraction: Float)
 data class MerchantStat(val name: String, val amount: Long, val count: Int, val category: Category)
+
+/** Spends marked "Don't count" with the same note (or merchant, if there's no note): e.g. "Rent", 2 times, ₹29,000. */
+data class NotCountedLine(val label: String, val amount: Long, val count: Int)
+
+/** What the dashboard calls a "Don't count" spend: the user's note, or the merchant when there's no note. */
+fun TransactionEntity.notCountedLabel(): String =
+    note?.trim()?.takeIf { it.isNotEmpty() } ?: merchant.trim().ifEmpty { "Not counted" }
 
 data class BudgetProgress(
     val label: String,
@@ -79,7 +88,14 @@ data class HomeState(
     val hasAnyData: Boolean = false,
     /** Card bill payments in the period. Shown separately; never counted as spending. */
     val billPayments: Long = 0,
-)
+    /** Spends the user marked "Don't count" in the period, grouped by note, largest first. Empty when they're included. */
+    val notCounted: List<NotCountedLine> = emptyList(),
+    /** All "Don't count" spends in the period, whether or not the switch includes them. */
+    val notCountedSpends: Long = 0,
+) {
+    /** Everything left out of [total]: card bill payments plus "Don't count" spends. */
+    val notCountedTotal: Long get() = billPayments + notCounted.sumOf { it.amount }
+}
 
 object Insights {
 
@@ -112,17 +128,20 @@ object Insights {
 
         val current = periodTx.filter { keep(it) && it.timestamp in curStart until curEnd }
         val previous = periodTx.filter { keep(it) && it.timestamp in prevStart until curStart }
-        val spends = current.filter { it.type == TxnType.SPEND && !it.excluded }
+        val include = filter.includeNotCounted
+        val counted: (TransactionEntity) -> Long = { it.net(include) }
+        val spends = current.filter { it.type == TxnType.SPEND && (include || !it.excluded) }
+        val excludedSpends = current.filter { it.type == TxnType.SPEND && it.excluded }
 
-        val total = current.sumOf { it.net() }
+        val total = current.sumOf(counted)
         val elapsed = period.elapsedDays(today).coerceAtLeast(1)
 
         val buckets = LongArray(period.bucketCount())
-        current.forEach { t -> buckets[period.bucketIndex(t.timestamp, zone)] += t.net() }
+        current.forEach { t -> buckets[period.bucketIndex(t.timestamp, zone)] += counted(t) }
 
         val byCategory = current.filter { it.type != TxnType.PAYMENT }
             .groupBy { it.category }
-            .mapValues { (_, list) -> list.sumOf { it.net() } }
+            .mapValues { (_, list) -> list.sumOf(counted) }
             .filterValues { it > 0 }
         val catTotal = byCategory.values.sum().coerceAtLeast(1)
         val categories = byCategory.entries
@@ -143,6 +162,7 @@ object Insights {
             val monthStart = millis(budgetMonth.atDay(1), zone)
             val monthEnd = millis(budgetMonth.plusMonths(1).atDay(1), zone)
             val source = if (period.type == PeriodType.MONTH) current else recentTx
+            // Counted spending only, whatever the switch says: limits and their alerts leave out "Don't count".
             val spent = source.filter { t -> keep(t) && t.timestamp in monthStart until monthEnd }.sumOf { t -> t.net() }
             val isCurrent = budgetMonth == YearMonth.from(today)
             BudgetProgress(
@@ -163,10 +183,10 @@ object Insights {
             filter = filter,
             cards = cards,
             total = total,
-            previousTotal = previous.sumOf { it.net() },
+            previousTotal = previous.sumOf(counted),
             count = spends.size,
             dailyAverage = total / elapsed,
-            refunds = current.filter { it.type == TxnType.REFUND && !it.excluded }.sumOf { it.amount },
+            refunds = current.filter { it.type == TxnType.REFUND && (include || !it.excluded) }.sumOf { it.amount },
             biggest = spends.maxByOrNull { it.amount },
             buckets = buckets.map { it.coerceAtLeast(0) },
             categories = categories,
@@ -178,6 +198,11 @@ object Insights {
             cardSummaries = summaries,
             hasAnyData = cards.isNotEmpty() || recentTx.isNotEmpty() || periodTx.isNotEmpty(),
             billPayments = current.filter { it.type == TxnType.PAYMENT }.sumOf { it.amount },
+            notCounted = if (include) emptyList() else excludedSpends
+                .groupBy { it.notCountedLabel().lowercase() }
+                .map { (_, list) -> NotCountedLine(list.first().notCountedLabel(), list.sumOf { it.amount }, list.size) }
+                .sortedByDescending { it.amount },
+            notCountedSpends = excludedSpends.sumOf { it.amount },
         )
     }
 

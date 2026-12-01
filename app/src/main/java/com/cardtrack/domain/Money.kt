@@ -63,6 +63,9 @@ object Money {
 
     fun days(n: Int): String = if (n == 1) "1 day" else "$n days"
 
+    /** "1 transaction", "5 transactions". */
+    fun count(n: Int, one: String, many: String = "${one}s"): String = if (n == 1) "1 $one" else "$n $many"
+
     fun groupIndian(n: Long): String {
         val s = n.toString()
         if (s.length <= 3) return s

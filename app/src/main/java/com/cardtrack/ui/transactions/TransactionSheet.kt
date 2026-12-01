@@ -208,7 +208,10 @@ fun TransactionSheet(
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                label = { Text("Note (optional)") },
+                // A "Don't count" spend is listed on the dashboard by its note, so say so.
+                label = {
+                    Text(if (excluded && type != TxnType.PAYMENT) "Note, e.g. Rent (shown on the dashboard)" else "Note (optional)")
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))

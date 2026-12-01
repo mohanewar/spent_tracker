@@ -60,6 +60,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cardtrack.Permissions
 import com.cardtrack.data.AppSettings
+import com.cardtrack.data.BackupData
+import com.cardtrack.data.BackupException
 import com.cardtrack.data.Repository
 import com.cardtrack.domain.Fmt
 import com.cardtrack.domain.Money
@@ -70,6 +72,7 @@ import com.cardtrack.ui.components.SectionCard
 import com.cardtrack.ui.components.SegmentedControl
 import com.cardtrack.ui.home.ImportStatus
 import com.cardtrack.ui.theme.AppColors
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -105,6 +108,94 @@ class SettingsViewModel(private val repo: Repository) : ViewModel() {
     fun testParse(text: String): Verdict = repo.testParse(text)
 
     fun addFromText(text: String, onDone: (Boolean) -> Unit) = viewModelScope.launch { onDone(repo.addFromText(text)) }
+
+    // ---- Backup & restore
+
+    private val _backup = MutableStateFlow<BackupUi>(BackupUi.Idle)
+    val backupUi: StateFlow<BackupUi> = _backup.asStateFlow()
+
+    /** Kept only while the "Save to" picker is open. */
+    private var newPassword: CharArray? = null
+
+    fun setBackupPassword(password: CharArray) {
+        newPassword?.fill(' ')
+        newPassword = password
+    }
+
+    /** [uri] is the file picked in "Save to"; null if the picker was cancelled. */
+    fun backup(uri: Uri?) {
+        val password = newPassword ?: return
+        newPassword = null
+        if (uri == null) {
+            password.fill(' ')
+            return
+        }
+        viewModelScope.launch {
+            _backup.value = BackupUi.Busy("Backing up…")
+            _backup.value = try {
+                val d = repo.backup(uri, password)
+                BackupUi.Result(
+                    "Backed up ${Money.count(d.transactions.size, "transaction")} and " +
+                        "${Money.count(d.cards.size, "card or account", "cards and accounts")}.",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                BackupUi.Result("Backup failed: ${e.message ?: e::class.simpleName}", error = true)
+            } finally {
+                password.fill(' ')
+            }
+        }
+    }
+
+    fun pickedRestoreFile(uri: Uri?) {
+        uri ?: return
+        viewModelScope.launch {
+            _backup.value = if (repo.isBackupFile(uri)) {
+                BackupUi.AskPassword(uri)
+            } else {
+                BackupUi.Result("That file isn't a Spent Tracker backup.", error = true)
+            }
+        }
+    }
+
+    fun unlock(uri: Uri, password: CharArray) {
+        viewModelScope.launch {
+            _backup.value = BackupUi.Busy("Opening the backup…")
+            _backup.value = try {
+                BackupUi.ConfirmRestore(repo.openBackup(uri, password))
+            } catch (e: BackupException) {
+                if (e.wrongPassword) BackupUi.AskPassword(uri, e.message) else BackupUi.Result(e.message.orEmpty(), error = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                BackupUi.Result("Couldn't read the backup: ${e.message ?: e::class.simpleName}", error = true)
+            } finally {
+                password.fill(' ')
+            }
+        }
+    }
+
+    fun restore(data: BackupData) {
+        viewModelScope.launch {
+            _backup.value = BackupUi.Busy("Restoring…")
+            _backup.value = try {
+                repo.restore(data)
+                BackupUi.Result(
+                    "Restored ${Money.count(data.transactions.size, "transaction")} from the backup of " +
+                        "${formatBackupTime(data.createdAt)}.",
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                BackupUi.Result("Restore failed: ${e.message ?: e::class.simpleName}", error = true)
+            }
+        }
+    }
+
+    fun dismissBackup() {
+        _backup.value = BackupUi.Idle
+    }
 }
 
 @Composable
@@ -230,6 +321,8 @@ fun SettingsScreen(vm: SettingsViewModel, onBack: () -> Unit) {
                 ) { v -> vm.update { it.copy(secureScreen = v) } }
             }
         }
+
+        item { BackupCard(vm, settings.lastBackupAt) }
 
         item { TestSmsCard(vm) }
 

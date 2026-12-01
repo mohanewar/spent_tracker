@@ -3,8 +3,11 @@ package com.cardtrack.data
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import androidx.room.withTransaction
 import com.cardtrack.domain.Alerts
 import com.cardtrack.domain.CardMath
 import com.cardtrack.domain.Categorizer
@@ -18,6 +21,7 @@ import com.cardtrack.sms.Verdict
 import com.cardtrack.domain.Money
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +29,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -669,4 +677,127 @@ class Repository(
 
     suspend fun addFromText(text: String): Boolean =
         ingestSms("MANUAL", text, System.currentTimeMillis(), live = true, trusted = true)
+
+    // ------------------------------------------------------------------ Backup & export
+
+    /** Saves everything to a password-protected backup file at [uri], a file the user picked. */
+    suspend fun backup(uri: Uri, password: CharArray): BackupData = withContext(Dispatchers.IO) {
+        val data = ingestLock.withLock {
+            BackupData(
+                createdAt = System.currentTimeMillis(),
+                cards = cardDao.getAll(),
+                transactions = txDao.getAll(),
+                budgets = budgetDao.getAll(),
+                rules = ruleDao.getAll(),
+                alerts = alertDao.getAll(),
+                ignored = ignoredDao.getAll(),
+                settings = settings.current(),
+            )
+        }
+        val bytes = withContext(Dispatchers.Default) { BackupFile.encrypt(data, password) }
+        openForWrite(uri).use { it.write(bytes) }
+        settings.update { it.copy(lastBackupAt = data.createdAt) }
+        data
+    }
+
+    /** Checks the start of a file, so a wrong file is caught before asking for the password. */
+    suspend fun isBackupFile(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val head = ByteArray(8)
+                var read = 0
+                while (read < head.size) {
+                    val n = input.read(head, read, head.size - read)
+                    if (n < 0) break
+                    read += n
+                }
+                BackupFile.looksLikeBackup(head.copyOf(read))
+            } ?: false
+        } catch (e: IOException) {
+            false
+        } catch (e: SecurityException) {
+            false
+        }
+    }
+
+    /** Opens a backup with its password. Throws [BackupException] with a message for the user. */
+    suspend fun openBackup(uri: Uri, password: CharArray): BackupData {
+        val bytes = withContext(Dispatchers.IO) { readUpTo(uri, BackupFile.MAX_FILE_BYTES) }
+        return withContext(Dispatchers.Default) { BackupFile.decrypt(bytes, password) }
+    }
+
+    /**
+     * Replaces everything in the app with [data], then reads any bank SMS that arrived after the backup was made
+     * (duplicates are skipped as usual).
+     */
+    suspend fun restore(data: BackupData) {
+        // Not stopped halfway, e.g. by leaving the screen: the data and the settings that go with it change together.
+        withContext(Dispatchers.IO + NonCancellable) {
+            ingestLock.withLock {
+                db.withTransaction {
+                    txDao.deleteAll()
+                    cardDao.deleteAll()
+                    budgetDao.deleteAll()
+                    ruleDao.deleteAll()
+                    alertDao.deleteAll()
+                    ignoredDao.deleteAll()
+                    cardDao.insertAll(data.cards)
+                    txDao.insertAll(data.transactions)
+                    budgetDao.insertAll(data.budgets)
+                    ruleDao.insertAll(data.rules)
+                    alertDao.insertAll(data.alerts)
+                    ignoredDao.insertAll(data.ignored)
+                }
+                // The restored history is complete: no first-time import, and no automatic re-check, which would
+                // drop restored transactions whose SMS aren't on this phone.
+                settings.update {
+                    data.settings.copy(importDone = true, parserVersion = SmsParser.VERSION, lastBackupAt = data.createdAt)
+                }
+            }
+        }
+        if (hasSmsPermission()) {
+            val since = (data.settings.lastScanAt ?: data.createdAt) - 6 * 3_600_000L
+            refreshLock.withLock { importSince(since, notify = false) }
+        }
+    }
+
+    /** Writes [text] to a file the user picked ("Save to phone"). */
+    suspend fun writeText(uri: Uri, text: String) = withContext(Dispatchers.IO) {
+        openForWrite(uri).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+    }
+
+    /**
+     * Puts [text] in a private file that the share sheet can hand to one app, and returns its address.
+     * Only the latest export is kept.
+     */
+    suspend fun shareableFile(name: String, text: String): Uri = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "exports")
+        dir.deleteRecursively()
+        dir.mkdirs()
+        val file = File(dir, name).apply { writeText(text, Charsets.UTF_8) }
+        FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+    }
+
+    private fun openForWrite(uri: Uri): OutputStream {
+        val resolver = context.contentResolver
+        // "wt" empties an existing file first; not every storage app supports it.
+        return runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: resolver.openOutputStream(uri)
+            ?: throw IOException("Couldn't open the file")
+    }
+
+    private fun readUpTo(uri: Uri, max: Int): ByteArray {
+        val input = context.contentResolver.openInputStream(uri) ?: throw BackupException("Couldn't open that file.")
+        input.use {
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = it.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+                if (out.size() > max) throw BackupException("That file is too big to be a Spent Tracker backup.")
+            }
+            return out.toByteArray()
+        }
+    }
 }

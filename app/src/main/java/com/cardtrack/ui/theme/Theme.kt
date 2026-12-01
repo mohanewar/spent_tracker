@@ -5,6 +5,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material.icons.rounded.House
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.MedicalServices
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -104,6 +105,7 @@ val Category.color: Color
         Category.TRAVEL -> Color(0xFF0EA5E9)
         Category.FUEL -> Color(0xFFEF4444)
         Category.BILLS -> Color(0xFFEAB308)
+        Category.RENT -> Color(0xFF2563EB)
         Category.ENTERTAINMENT -> Color(0xFFEC4899)
         Category.HEALTH -> Color(0xFF14B8A6)
         Category.EDUCATION -> Color(0xFF6366F1)
@@ -120,6 +122,7 @@ val Category.icon: ImageVector
         Category.TRAVEL -> Icons.Rounded.Flight
         Category.FUEL -> Icons.Rounded.LocalGasStation
         Category.BILLS -> Icons.Rounded.Receipt
+        Category.RENT -> Icons.Rounded.House
         Category.ENTERTAINMENT -> Icons.Rounded.Movie
         Category.HEALTH -> Icons.Rounded.MedicalServices
         Category.EDUCATION -> Icons.Rounded.School

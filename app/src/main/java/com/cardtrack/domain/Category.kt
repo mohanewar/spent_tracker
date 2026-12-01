@@ -7,6 +7,7 @@ enum class Category(val label: String) {
     TRAVEL("Travel & Transport"),
     FUEL("Fuel"),
     BILLS("Bills & Recharge"),
+    RENT("Rent"),
     ENTERTAINMENT("Entertainment"),
     HEALTH("Health & Fitness"),
     EDUCATION("Education"),
@@ -52,12 +53,16 @@ object Categorizer {
             "pvr", "inox", "cinepolis", "youtube", "sonyliv", "zee5", "jiocinema", "steam",
             "playstation", "xbox", "gaming", "apple.com", "google play", "district",
         ),
+        // "rent" matches only as a word, so "parent" and "current" don't count; RentoMojo furniture stays in Bills.
+        Category.RENT to listOf(
+            "rent", "house rent", "room rent", "nobroker", "no broker", "rentpay", "rent pay", "landlord",
+        ),
         Category.BILLS to listOf(
             "airtel", "jio", "vodafone", "vi", "bsnl", "electricity", "bescom", "tneb",
             "tangedco", "msedcl", "bses", "tata power", "adani", "broadband", "act fibernet",
             "hathway", "tata play", "dish tv", "gas", "recharge", "bill", "bbps", "insurance",
             "lic", "municipal", "billdesk", "fiber", "fibre", "asianet",
-            "rentomojo", "rent", "anthropic", "claude", "openai", "chatgpt", "microsoft", "icloud", "subscription",
+            "rentomojo", "anthropic", "claude", "openai", "chatgpt", "microsoft", "icloud", "subscription",
         ),
         Category.HEALTH to listOf(
             "pharma", "pharmacy", "apollo", "medplus", "1mg", "pharmeasy", "netmeds", "hospital",

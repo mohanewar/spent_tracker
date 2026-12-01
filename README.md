@@ -15,6 +15,11 @@ and UPI / QR payments from your bank account.
   Works with common HDFC, ICICI, SBI Card, Axis, Kotak, IDFC FIRST, Amex and other formats, RuPay credit cards on UPI,
   and UPI / bank-account payments ("Sent Rs.… From … A/C … To …").
 - **Card bill payments are never counted as spending**, so purchases aren't counted twice. They're shown separately.
+- **Don't count**: leave out rent, money sent to family and so on. Each one is listed in red on the dashboard by its
+  note (e.g. "Rent −₹14,500"), with the total. A *Show all spending* switch adds them back into the totals (limits and
+  alerts still leave them out).
+- **Categories** including Rent, picked automatically from the merchant and changeable, optionally for every payment
+  to the same person.
 - **Activity**: search, filter by date (day, week, month, year), payment method, type and category, largest first.
   Edit any transaction, add ones the SMS missed, or mark one *Don't count* (e.g. rent), optionally for that person
   every time.
@@ -24,6 +29,9 @@ and UPI / QR payments from your bank account.
 - **Spending alerts**: up to three levels, e.g. ₹20,000 / ₹30,000 / ₹50,000, each notifying once a month.
 - **Bill reminders** from statement SMS, which stop once you've paid.
 - **Notifications screen** for SMS the app couldn't understand, and errors, each with a *Copy* button for reporting.
+- **Export to Excel**: the transactions shown in Activity, as a CSV file for Excel or Google Sheets. Save it or share it.
+- **Backup & restore**: everything (transactions, notes, cards, limits, alerts, settings) in one password-protected
+  file (AES-256), to move to a new phone or keep after reinstalling. Save it anywhere, e.g. Google Drive.
 - **SMS tester** in Settings: paste any bank SMS to see what the app reads from it, or why it skips it.
 - Ignores OTPs, promotions, EMI and loan offers, bill reminders, declined transactions and messages from phone numbers.
 
@@ -57,6 +65,8 @@ otherwise SMS can be missed while the app is closed. (Pulling down to refresh, o
 - Only bank and card alerts are kept. OTPs and personal messages are ignored.
 - Data is stored only on your phone, is excluded from cloud backup and phone-to-phone transfer, and is hidden from
   screenshots and the recent-apps screen (you can turn that off in *Settings → Security*).
+- Backups are encrypted with your password and can't be opened without it. Exports are readable by anyone you give
+  them to, so the app warns before sharing; they never include the SMS text.
 
 ## Build from source
 

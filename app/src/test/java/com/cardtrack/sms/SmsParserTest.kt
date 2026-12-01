@@ -743,6 +743,18 @@ class SmsParserTest {
         assertEquals(Category.BILLS, Categorizer.categorizePayee("Asianet Fiber Brim"))
     }
 
+    @Test fun rent() {
+        assertEquals(Category.RENT, Categorizer.categorize("House Rent Nov"))
+        assertEquals(Category.RENT, Categorizer.categorize("NoBroker Technologies"))
+        assertEquals(Category.RENT, Categorizer.categorize("CRED RentPay"))
+        assertEquals(Category.RENT, Categorizer.categorizePayee("Rent for flat 2B"))
+        // "rent" inside another word isn't rent.
+        assertEquals(Category.OTHERS, Categorizer.categorize("Parent Teacher Assoc"))
+        assertEquals(Category.BILLS, Categorizer.categorize("Rentomojo"))
+        // Paying a person stays a transfer until the user picks Rent (and "Always use Rent for …").
+        assertEquals(Category.TRANSFERS, Categorizer.categorizePayee("Ramesh Kumar"))
+    }
+
     // ---- Helpers ----
 
     @Test fun categorizer() {

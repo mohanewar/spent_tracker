@@ -1,5 +1,11 @@
 package com.cardtrack.ui.transactions
 
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,13 +19,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -30,19 +39,24 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.cardtrack.data.CardEntity
+import com.cardtrack.data.CsvExport
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.flow.update
 import com.cardtrack.ui.components.SegmentedControl
@@ -72,6 +86,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -103,12 +119,19 @@ data class TxnListState(
     val cards: List<CardEntity> = emptyList(),
     val shownTotal: Long = 0,
     val shownCount: Int = 0,
+    /** Every transaction the filters match, newest first: what an export contains. */
+    val shown: List<TransactionEntity> = emptyList(),
 )
 
 class TransactionsViewModel(private val repo: Repository) : ViewModel() {
     private val filters = MutableStateFlow(ActivityFilters())
 
-    val state: StateFlow<TxnListState> = combine(repo.allTransactions, repo.cards, filters) { all, cards, f ->
+    val state: StateFlow<TxnListState> = combine(
+        repo.allTransactions,
+        repo.cards,
+        filters,
+        repo.settings.settings.map { it.includeNotCounted }.distinctUntilChanged(),
+    ) { all, cards, f, includeNotCounted ->
         val visible = Insights.visibleTo(cards)
         val cardsById = cards.associateBy { it.id }
         val zone = ZoneId.systemDefault()
@@ -134,15 +157,16 @@ class TransactionsViewModel(private val repo: Repository) : ViewModel() {
         }
         val groups = filtered
             .groupBy { Instant.ofEpochMilli(it.timestamp).atZone(zone).toLocalDate() }
-            .map { (day, items) -> DayGroup(day, items.sumOf { it.net() }, items) }
+            .map { (day, items) -> DayGroup(day, items.sumOf { it.net(includeNotCounted) }, items) }
         TxnListState(
             loading = false,
             filters = f,
             groups = groups,
             largest = if (f.largestFirst) filtered.sortedByDescending { it.amount }.take(200) else null,
             cards = cards,
-            shownTotal = filtered.sumOf { it.net() },
+            shownTotal = filtered.sumOf { it.net(includeNotCounted) },
             shownCount = filtered.size,
+            shown = filtered,
         )
     }
         .flowOn(Dispatchers.Default)
@@ -183,6 +207,36 @@ class TransactionsViewModel(private val repo: Repository) : ViewModel() {
         viewModelScope.launch { repo.saveTransaction(t, scope) }
 
     fun delete(t: TransactionEntity) = viewModelScope.launch { repo.deleteTransaction(t) }
+
+    // ---- Export: exactly the transactions shown with the current filters
+
+    fun exportFileName(): String = CsvExport.fileName(state.value.filters.period)
+
+    private fun csv(): Pair<String, Int> {
+        val s = state.value
+        return CsvExport.build(s.shown, s.cards.associateBy { it.id }, ZoneId.systemDefault()) to s.shown.size
+    }
+
+    /** Writes the CSV to the file picked in "Save to"; [onDone] gets a message for the user. */
+    fun saveCsv(uri: Uri, onDone: (String) -> Unit) = viewModelScope.launch {
+        val (text, count) = csv()
+        onDone(
+            try {
+                repo.writeText(uri, text)
+                "Saved ${Money.count(count, "transaction")}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Couldn't save: ${e.message ?: e::class.simpleName}"
+            },
+        )
+    }
+
+    /** A private copy of the CSV for the share sheet. */
+    suspend fun shareableCsv(): Uri {
+        val (text, _) = csv()
+        return repo.shareableFile(exportFileName(), text)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -199,6 +253,12 @@ fun TransactionsScreen(vm: TransactionsViewModel, request: ActivityRequest?, onR
     val f = state.filters
     var editing by remember { mutableStateOf<TransactionEntity?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val saveCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) vm.saveCsv(uri) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
+    }
     val cardsById = remember(state.cards) { state.cards.associateBy { it.id } }
     val today = LocalDate.now()
 
@@ -211,7 +271,13 @@ fun TransactionsScreen(vm: TransactionsViewModel, request: ActivityRequest?, onR
                 ScreenHeader(
                     title = "Activity",
                     subtitle = "${state.shownCount} transactions · ${Money.format(state.shownTotal)} spent",
-                )
+                ) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
+                        IconButton(onClick = { exporting = true }, enabled = state.shownCount > 0) {
+                            Icon(Icons.Rounded.FileDownload, contentDescription = "Export to Excel")
+                        }
+                    }
+                }
             }
             item {
                 OutlinedTextField(
@@ -357,6 +423,60 @@ fun TransactionsScreen(vm: TransactionsViewModel, request: ActivityRequest?, onR
             onSave = { t, _ -> vm.save(t, MerchantScope()); adding = false },
         )
     }
+    if (exporting) {
+        ExportDialog(
+            count = state.shownCount,
+            onDismiss = { exporting = false },
+            onSave = {
+                exporting = false
+                saveCsvLauncher.launch(vm.exportFileName())
+            },
+            onShare = {
+                exporting = false
+                scope.launch {
+                    val uri = vm.shareableCsv()
+                    val send = Intent(Intent.ACTION_SEND)
+                        .setType("text/csv")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    send.clipData = ClipData.newRawUri(vm.exportFileName(), uri)
+                    context.startActivity(Intent.createChooser(send, "Share ${vm.exportFileName()}"))
+                }
+            },
+        )
+    }
+}
+
+/** Export what's on screen to a CSV for Excel or Google Sheets: save it, or share it to another app. */
+@Composable
+private fun ExportDialog(count: Int, onDismiss: () -> Unit, onSave: () -> Unit, onShare: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.FileDownload, contentDescription = null) },
+        title = { Text("Export to Excel") },
+        text = {
+            Column {
+                Text(
+                    "${Money.count(count, "transaction")}, exactly as filtered here, as a CSV file for Excel or Google Sheets. " +
+                        "Its \"Counted amount\" column leaves out card bill payments and Don't count spends.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.size(10.dp))
+                Text(
+                    "Anyone who gets this file can see these transactions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            Row {
+                TextButton(onClick = onSave) { Text("Save to phone") }
+                TextButton(onClick = onShare) { Text("Share") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 private fun dayLabel(d: LocalDate, today: LocalDate): String = when {
