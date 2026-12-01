@@ -1,0 +1,18 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Release signing key and its passwords: never commit these
+*.jks
+*.keystore
+keystore.properties
+# Built APKs go on GitHub Releases, not into the repository
+/release/
+*.apk
